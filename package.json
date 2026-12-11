@@ -13,8 +13,7 @@
     "verify:db": "node scripts/verifyDbCompare.js",
     "test:db": "node scripts/testDb.js",
     "test": "node --test tests/unit/*.test.js tests/integration/*.test.js",
-    "test:staging": "node --test tests/staging/*.test.js",
-    "import:legacy": "node scripts/importLegacyTop10.js"
+    "test:staging": "node --test tests/staging/*.test.js"
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",

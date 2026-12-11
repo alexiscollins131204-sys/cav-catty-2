@@ -36,15 +36,10 @@ const { finalizeAndResetMonth } = require('../../src/competition/monthlySettleme
 
 function resolveStagingDatabaseUrl() {
   if (process.env.DATABASE_URL) return process.env.DATABASE_URL;
-  const candidateEnvFiles = [
-    path.resolve(__dirname, '..', '..', '.env'),
-    path.resolve(__dirname, '..', '..', '..', 'grindguard', '.env')
-  ];
-  for (const envPath of candidateEnvFiles) {
-    if (fs.existsSync(envPath)) {
-      const parsed = dotenv.parse(fs.readFileSync(envPath, 'utf8'));
-      if (parsed.DATABASE_URL) return parsed.DATABASE_URL;
-    }
+  const localEnvPath = path.resolve(__dirname, '..', '..', '.env');
+  if (fs.existsSync(localEnvPath)) {
+    const parsed = dotenv.parse(fs.readFileSync(localEnvPath, 'utf8'));
+    if (parsed.DATABASE_URL) return parsed.DATABASE_URL;
   }
   return null;
 }

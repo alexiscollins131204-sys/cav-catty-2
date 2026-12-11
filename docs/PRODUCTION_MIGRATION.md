@@ -12,7 +12,7 @@
    - Confirm `DISCORD_TOKEN` in Render matches this exact Application, with no leading/trailing spaces.
 
 2. **Single Instance Verification (Eliminates Gateway HTTP 429 & Split-Brain Tracking)**
-   - Confirm any old `grindguard` / `cav-catty` background service or local process using the same Bot Token is **Suspended / Stopped**.
+   - Confirm any old background service or local process using the same Bot Token is **Suspended / Stopped**.
    - Ensure the Render Web Service runs **1 instance only** (never auto-scale >1 instance).
 
 3. **Backup Existing Production PostgreSQL (`public`)**
