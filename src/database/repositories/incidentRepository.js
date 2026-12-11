@@ -64,7 +64,12 @@ async function getActiveRateLimitCooldown(nowMs = Date.now()) {
     `SELECT rate_limit_details
      FROM gateway_incidents
      WHERE status = 'open'
-       AND incident_type IN ('REST_429', 'REST_429_GATEWAY_BOT', 'RATE_LIMITED')
+       AND (
+         incident_type = 'REST_429_GATEWAY_BOT'
+         OR COALESCE(rate_limit_details->>'path', '') LIKE '%gateway/bot%'
+         OR COALESCE(rate_limit_details->>'route', '') LIKE '%gateway/bot%'
+         OR COALESCE((rate_limit_details->>'global')::boolean, FALSE) = TRUE
+       )
        AND rate_limit_details IS NOT NULL
      ORDER BY started_at DESC
      LIMIT 1`

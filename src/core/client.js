@@ -16,7 +16,10 @@ function createDiscordClient() {
       offset: 150,
       globalRequestsPerSecond: 40,
       invalidRequestWarningInterval: 50,
-      retries: 2
+      retries: 2,
+      rejectOnRateLimit: data =>
+        Boolean(data?.route?.startsWith('/interactions/')) &&
+        Number(data.retryAfter || data.timeToReset || 0) > 3000
     }
   });
 

@@ -112,10 +112,23 @@ test('PostgreSQL Staging Rehearsal (isolated cav_catty_staging schema; public un
     assert.equal(lock2After.acquired, true);
     await lock2After.release();
 
-    // Persistent 429 cooldown survives across restarts via gateway_incidents
+    // Interaction-only non-global 429 must NOT block Gateway login cooldown
+    await openGatewayIncident({
+      incidentType: 'REST_429',
+      rateLimitDetails: {
+        path: '/interactions/123/abc/callback',
+        global: false,
+        retryAfterUntil: new Date(Date.now() + 120_000).toISOString()
+      },
+      details: 'Interaction route 429 test'
+    });
+    assert.equal(await getActiveRateLimitCooldown(), 0);
+
+    // Gateway /gateway/bot 429 DOES persist cooldown across restarts via gateway_incidents
     await openGatewayIncident({
       incidentType: 'REST_429_GATEWAY_BOT',
       rateLimitDetails: {
+        path: '/gateway/bot',
         retryAfterUntil: new Date(Date.now() + 60_000).toISOString()
       },
       details: 'Staging persisted 429 test'
