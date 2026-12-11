@@ -78,9 +78,9 @@ function loadConfig(env = process.env, { requireDiscord = true, requireDb = true
     throw err;
   }
 
-  const rawExcludedRoles = (env.EXCLUDED_ROLE_IDS || '').trim() || constants.DEFAULT_EXCLUDED_ROLE_IDS;
-  const rawLeaderboardRoles = (env.LEADERBOARD_ALLOWED_ROLE_IDS || '').trim() || constants.DEFAULT_LEADERBOARD_ALLOWED_ROLE_IDS;
-  const rawIgnoredTextChannels = (env.IGNORED_TEXT_CHANNEL_IDS || '').trim() || constants.DEFAULT_IGNORED_TEXT_CHANNEL_IDS;
+  const rawExcludedRoles = (env.EXCLUDED_ROLE_IDS ?? constants.DEFAULT_EXCLUDED_ROLE_IDS).trim();
+  const rawLeaderboardRoles = (env.LEADERBOARD_ALLOWED_ROLE_IDS ?? constants.DEFAULT_LEADERBOARD_ALLOWED_ROLE_IDS).trim();
+  const rawIgnoredTextChannels = (env.IGNORED_TEXT_CHANNEL_IDS ?? constants.DEFAULT_IGNORED_TEXT_CHANNEL_IDS).trim();
 
   return {
     DISCORD_TOKEN: discordToken,

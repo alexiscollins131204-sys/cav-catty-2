@@ -22,7 +22,7 @@ function getDefaultRoleSets() {
   } catch {
     return {
       excludedRoleIds: new Set(['1578425612467707956']),
-      leaderboardAllowedRoleIds: new Set(['1252662774174318696'])
+      leaderboardAllowedRoleIds: new Set()
     };
   }
 }

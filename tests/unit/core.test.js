@@ -76,7 +76,7 @@ test('loadConfig validates required credentials, bounds, and IANA timezone', () 
   assert.equal(valid.ANNOUNCE_MINUTE, 59);
   assert.equal(valid.CHAT_SPAM_THRESHOLD, 4);
   assert.equal(valid.EXCLUDED_ROLE_IDS.has('1578425612467707956'), true);
-  assert.equal(valid.LEADERBOARD_ALLOWED_ROLE_IDS.has('1252662774174318696'), true);
+  assert.equal(valid.LEADERBOARD_ALLOWED_ROLE_IDS.size, 0);
 });
 
 test('classifyError distinguishes 429, 401, 4014 disallowed intents, 403, transient network, and fatal config', () => {
@@ -226,7 +226,7 @@ test('gatewayMonitor enforces single-flight login, respects 429 Retry-After, sto
   assert.equal(persistedClient.loginCalls, 1);
 });
 
-test('rolePermissions allows Moderator role only on /textleaderboard & /voiceleaderboard and flags No Racing', async () => {
+test('rolePermissions blocks former role 1252662774174318696 by default and supports optional explicit leaderboard allowlist', async () => {
   clearMemberRoleCache();
 
   const makeInteraction = (commandName, roleIds, isOwner = false) => ({
@@ -247,18 +247,24 @@ test('rolePermissions allows Moderator role only on /textleaderboard & /voicelea
     }
   });
 
-  const modText = await checkCommandAccess(makeInteraction('textleaderboard', ['1252662774174318696']));
-  assert.equal(modText.allowed, true);
-  assert.equal(modText.reason, 'leaderboard_role');
+  const formerRoleText = await checkCommandAccess(makeInteraction('textleaderboard', ['1252662774174318696']));
+  assert.equal(formerRoleText.allowed, false);
 
-  const modVoice = await checkCommandAccess(makeInteraction('voiceleaderboard', ['1252662774174318696']));
-  assert.equal(modVoice.allowed, true);
+  const formerRoleVoice = await checkCommandAccess(makeInteraction('voiceleaderboard', ['1252662774174318696']));
+  assert.equal(formerRoleVoice.allowed, false);
 
-  const modCheckuser = await checkCommandAccess(makeInteraction('checkuser', ['1252662774174318696']));
-  assert.equal(modCheckuser.allowed, false);
+  const explicitAllow = await checkCommandAccess(
+    makeInteraction('textleaderboard', ['999999']),
+    { leaderboardRoleIds: new Set(['999999']) }
+  );
+  assert.equal(explicitAllow.allowed, true);
+  assert.equal(explicitAllow.reason, 'leaderboard_role');
 
-  const modReset = await checkCommandAccess(makeInteraction('resetall', ['1252662774174318696']));
-  assert.equal(modReset.allowed, false);
+  const explicitCheckuser = await checkCommandAccess(
+    makeInteraction('checkuser', ['999999']),
+    { leaderboardRoleIds: new Set(['999999']) }
+  );
+  assert.equal(explicitCheckuser.allowed, false);
 
   const ownerReset = await checkCommandAccess(makeInteraction('resetall', [], true));
   assert.equal(ownerReset.allowed, true);
