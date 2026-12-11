@@ -7,8 +7,8 @@ Generated: 2026-12-11 (UTC+7)
 | Suite | Command | Result | Passed | Failed | Skipped | Duration |
 |---|---|---|---|---|---|---|
 | JS Syntax Check (`src/**`, `scripts/**`) | `node --check` | PASS | All files | 0 | 0 | < 2s |
-| Unit & Fault-Recovery Integration | `npm test` | PASS | 18 | 0 | 0 | 959.85ms |
-| PostgreSQL Staging Rehearsal (`cav_catty_staging`) | `npm run test:staging` | PASS | 1 | 0 | 0 | 14,632.16ms |
+| Unit & Fault-Recovery Integration | `npm test` | PASS | 18 | 0 | 0 | 1,823.30ms |
+| PostgreSQL Staging Rehearsal (`cav_catty_staging`) | `npm run test:staging` | PASS | 1 | 0 | 0 | 16,441.21ms |
 | Read-Only Production Baseline Check (`public`) | `npm run verify:db` | PASS | Identical baseline | 0 | 0 | < 2s |
 
 ## 2. Observed Unit & Fault Recovery Cases (`npm test`)
@@ -37,6 +37,8 @@ Generated: 2026-12-11 (UTC+7)
 Executed against live PostgreSQL instance inside strictly isolated schema `cav_catty_staging` (no fallback to `public`):
 - Baseline schema creation (`daily_stats`, `competition_stats`, `guild_state`, `monthly_results`).
 - HA migration `001_ha_persistence.sql` executed twice -> first pass applied `001_ha_persistence.sql`, second pass skipped idempotently (`applied: []`).
+- Distributed PostgreSQL Advisory Leader Lock (`acquireGatewayLeaderLock`) blocked a second overlapping worker and cleanly transferred leadership on `release()`.
+- Persisted `429 Retry-After` cooldown (`gateway_incidents.rate_limit_details.retryAfterUntil`) survived simulated restarts via `getActiveRateLimitCooldown()` and resolved via `resolveOpenRateLimitIncidents()`.
 - Transactional chat write (`incrementChatMessage`) + duplicate `message_id` blocked via `processed_chat_events`.
 - Transactional batch voice write (`incrementVoiceBatch`) kept `daily_stats` and `competition_stats` strictly equal (`180s` voice, `60s` cam).
 - Active voice checkpoint (`active_voice_sessions`) & recovery exception audit (`voice_recovery_exceptions`) verified.

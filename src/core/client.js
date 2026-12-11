@@ -1,7 +1,8 @@
 const { Client, GatewayIntentBits, Collection } = require('discord.js');
 
 /**
- * Create the single discord.js Client configured with the required intents.
+ * Create the single discord.js Client configured with the required intents
+ * and conservative REST safety margins to prevent burst rate limits / IP invalid-request thresholds.
  */
 function createDiscordClient() {
   const client = new Client({
@@ -10,7 +11,13 @@ function createDiscordClient() {
       GatewayIntentBits.GuildMessages,
       GatewayIntentBits.GuildVoiceStates,
       GatewayIntentBits.MessageContent
-    ]
+    ],
+    rest: {
+      offset: 150,
+      globalRequestsPerSecond: 40,
+      invalidRequestWarningInterval: 50,
+      retries: 2
+    }
   });
 
   client.commands = new Collection();

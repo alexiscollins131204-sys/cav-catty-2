@@ -57,7 +57,49 @@ async function resolveGatewayIncident(incidentId, { recoveryOutcome, reconciliat
   return res.rows[0] || null;
 }
 
+async function getActiveRateLimitCooldown(nowMs = Date.now()) {
+  if (!(await supportsIncidentsTable())) return 0;
+
+  const res = await query(
+    `SELECT rate_limit_details
+     FROM gateway_incidents
+     WHERE status = 'open'
+       AND incident_type IN ('REST_429', 'REST_429_GATEWAY_BOT', 'RATE_LIMITED')
+       AND rate_limit_details IS NOT NULL
+     ORDER BY started_at DESC
+     LIMIT 1`
+  );
+
+  const details = res.rows[0]?.rate_limit_details;
+  const retryAfterUntilMs = details?.retryAfterUntil ? Date.parse(details.retryAfterUntil) : 0;
+  if (!Number.isFinite(retryAfterUntilMs) || retryAfterUntilMs <= nowMs) {
+    return 0;
+  }
+  return retryAfterUntilMs - nowMs;
+}
+
+async function resolveOpenRateLimitIncidents({
+  recoveryOutcome = 'gateway_ready',
+  reconciliationStatus = 'reconciled'
+} = {}) {
+  if (!(await supportsIncidentsTable())) return 0;
+
+  const res = await query(
+    `UPDATE gateway_incidents
+     SET status = 'resolved',
+         ended_at = NOW(),
+         recovery_outcome = $1,
+         reconciliation_status = $2
+     WHERE status = 'open'
+       AND incident_type IN ('REST_429', 'REST_429_GATEWAY_BOT', 'RATE_LIMITED')`,
+    [recoveryOutcome, reconciliationStatus]
+  );
+  return res.rowCount || 0;
+}
+
 module.exports = {
   openGatewayIncident,
-  resolveGatewayIncident
+  resolveGatewayIncident,
+  getActiveRateLimitCooldown,
+  resolveOpenRateLimitIncidents
 };

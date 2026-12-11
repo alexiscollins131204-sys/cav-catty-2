@@ -5,7 +5,12 @@ const {
   INVALID_REQUEST_WARN_THRESHOLD
 } = require('../config/constants');
 const { ERROR_TYPES, classifyError } = require('./errorClassifier');
-const { openGatewayIncident, resolveGatewayIncident } = require('../database/repositories/incidentRepository');
+const {
+  openGatewayIncident,
+  resolveGatewayIncident,
+  getActiveRateLimitCooldown,
+  resolveOpenRateLimitIncidents
+} = require('../database/repositories/incidentRepository');
 
 class InvalidRequestTracker {
   constructor({
@@ -45,8 +50,9 @@ class InvalidRequestTracker {
       this.timestamps.push(nowMs);
     }
 
-    if (status === 429 && retryAfterSeconds > 0) {
-      this.rateLimitUntil = Math.max(this.rateLimitUntil, nowMs + retryAfterSeconds * 1000);
+    if (status === 429) {
+      const safeCooldownSec = retryAfterSeconds > 0 ? retryAfterSeconds : 15;
+      this.rateLimitUntil = Math.max(this.rateLimitUntil, nowMs + safeCooldownSec * 1000);
     }
 
     if (status === 429 || status === 401 || status === 403 || status >= 500) {
@@ -106,10 +112,18 @@ function computeTransientBackoffMs({ attempt = 0, retryAfterMs = 0, randomFn = M
   return Math.max(retryAfterMs, candidate);
 }
 
+function isInvalidTokenValue(token) {
+  if (typeof token !== 'string') return true;
+  const trimmed = token.trim();
+  if (!trimmed || trimmed !== token || /\s/.test(token)) return true;
+  if (trimmed === 'your_discord_bot_token_here') return true;
+  return false;
+}
+
 /**
  * Single-flight Discord login & Gateway monitoring state machine.
  * Never spawns parallel login calls, never calls /gateway/bot manually,
- * and never triggers process.exit(1) on Gateway delay.
+ * persists 429 Retry-After across restarts via PostgreSQL, and never calls process.exit(1) on Gateway delay.
  */
 function createGatewayMonitor({
   client,
@@ -120,6 +134,7 @@ function createGatewayMonitor({
   onResume = null,
   getLastChatAt = () => null,
   getLastVoiceCheckpointAt = () => null,
+  getPersistedRateLimitMs = () => getActiveRateLimitCooldown().catch(() => 0),
   enableVerboseDebug = false,
   loginTimeoutMs = DEFAULT_LOGIN_TIMEOUT_MS,
   sleepFn = ms => new Promise(resolve => setTimeout(resolve, ms)),
@@ -193,6 +208,7 @@ function createGatewayMonitor({
       }
       logger.log(`[GATEWAY] READY (${client.user?.tag || 'unknown'})`);
       resolveIncidentSafe('gateway_ready', 'reconciled');
+      resolveOpenRateLimitIncidents().catch(() => {});
     });
 
     client.on('shardReady', shardId => {
@@ -307,16 +323,24 @@ function createGatewayMonitor({
       });
 
       if (info.route?.includes('gateway/bot')) {
+        const retryAfterMs = Math.max(15_000, Number(info.retryAfter || 0));
         openIncidentSafe('REST_429_GATEWAY_BOT', tracker.lastDiscordError, {
           rateLimitDetails: {
             route: info.route,
             method: info.method,
-            retryAfterMs: info.retryAfter,
+            retryAfterMs,
+            retryAfterUntil: new Date(Date.now() + retryAfterMs).toISOString(),
             global: info.global,
             scope: info.scope
           }
         });
       }
+    });
+
+    client.rest.on('invalidRequestWarning', info => {
+      logger.error(
+        `[DISCORD INVALID REQUEST WARNING] count=${info?.count ?? 'unknown'}, remainingTimeMs=${info?.remainingTime ?? 'unknown'}`
+      );
     });
 
     client.rest.on('response', (req, res) => {
@@ -354,11 +378,13 @@ function createGatewayMonitor({
         if (state !== GATEWAY_STATES.GATEWAY_READY && state !== GATEWAY_STATES.AUTHENTICATION_FAILED) {
           state = GATEWAY_STATES.GATEWAY_DEGRADED;
         }
+        const effectiveSeconds = retryAfterSeconds > 0 ? retryAfterSeconds : 15;
         openIncidentSafe('REST_429', tracker.lastDiscordError, {
           rateLimitDetails: {
             method: req.method,
             path: req.path,
-            retryAfterSeconds,
+            retryAfterSeconds: effectiveSeconds,
+            retryAfterUntil: new Date(Date.now() + effectiveSeconds * 1000).toISOString(),
             scope,
             global: isGlobal,
             bucket,
@@ -414,17 +440,39 @@ function createGatewayMonitor({
       return { started: false, reason: 'already_started' };
     }
 
+    const token = getToken();
+    if (isInvalidTokenValue(token)) {
+      authFailed = true;
+      state = GATEWAY_STATES.AUTHENTICATION_FAILED;
+      tracker.lastDiscordError = 'Malformed, empty, whitespace-padded, or placeholder DISCORD_TOKEN rejected pre-flight.';
+      logger.error(`[GATEWAY] AUTHENTICATION_ERROR (FATAL_CONFIG): ${tracker.lastDiscordError}`);
+      return { started: false, reason: 'invalid_token_format' };
+    }
+
     loginStarted = true;
     attachListeners();
     startWatchdog();
 
     inFlightPromise = (async () => {
+      const persistedWaitMs = Number(await getPersistedRateLimitMs().catch(() => 0)) || 0;
+      const inMemWaitMs = tracker.getRetryAfterRemainingSeconds() * 1000;
+      const initialCooldownMs = Math.max(persistedWaitMs, inMemWaitMs);
+
+      if (initialCooldownMs > 0) {
+        tracker.rateLimitUntil = Math.max(tracker.rateLimitUntil, Date.now() + initialCooldownMs);
+        state = GATEWAY_STATES.GATEWAY_DEGRADED;
+        logger.warn(
+          `[GATEWAY] Active 429 Retry-After cooldown detected (${Math.ceil(initialCooldownMs / 1000)}s remaining). Waiting before calling GET /gateway/bot...`
+        );
+        await sleepFn(initialCooldownMs);
+      }
+
       for (let attempt = 0; attempt <= maxTransientRetries; attempt++) {
         state = GATEWAY_STATES.GATEWAY_CONNECTING;
         logger.log(`[GATEWAY] CONNECTING (attempt=${attempt + 1})`);
 
         try {
-          await client.login(getToken());
+          await client.login(token);
           return { started: true };
         } catch (error) {
           const classification = classifyError(error);

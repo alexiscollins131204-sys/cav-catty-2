@@ -1,10 +1,16 @@
 const { getConfig } = require('../config/env');
 const { LEADERBOARD_ONLY_COMMANDS } = require('../config/constants');
 
-const ROLE_REFRESH_TTL_MS = 60 * 1000;
+const ROLE_REFRESH_TTL_MS = 120 * 1000;
 const MISSING_MEMBER_TTL_MS = 5 * 60 * 1000;
 
 const memberRefreshState = new Map();
+const inFlightMemberFetches = new Map();
+let globalRestPauseCheck = () => false;
+
+function setMemberRestPauseGuard(fn) {
+  globalRestPauseCheck = typeof fn === 'function' ? fn : () => false;
+}
 
 function getDefaultRoleSets() {
   try {
@@ -58,6 +64,11 @@ async function resolveGuildMember(guild, userId, { force = false, bypassCache = 
   const cached = guild.members?.cache?.get(userId) || null;
   if (!force && cached) return cached;
 
+  // When REST is currently rate-limited, prefer cache cleanly instead of sending more REST calls
+  if (globalRestPauseCheck() && cached) {
+    return cached;
+  }
+
   const cacheKey = `${guild.id || 'guild'}:${userId}`;
   const state = memberRefreshState.get(cacheKey);
   const now = Date.now();
@@ -71,17 +82,28 @@ async function resolveGuildMember(guild, userId, { force = false, bypassCache = 
     }
   }
 
-  try {
-    const member = await guild.members.fetch({ user: userId, force });
-    memberRefreshState.set(cacheKey, { fetchedAt: now, missing: false });
-    return member;
-  } catch (err) {
-    if (err?.code === 10007 || err?.status === 404) {
-      memberRefreshState.set(cacheKey, { fetchedAt: now, missing: true });
-      return null;
-    }
-    return cached;
+  if (inFlightMemberFetches.has(cacheKey)) {
+    return inFlightMemberFetches.get(cacheKey);
   }
+
+  const fetchPromise = (async () => {
+    try {
+      const member = await guild.members.fetch({ user: userId, force });
+      memberRefreshState.set(cacheKey, { fetchedAt: Date.now(), missing: false });
+      return member;
+    } catch (err) {
+      if (err?.code === 10007 || err?.status === 404) {
+        memberRefreshState.set(cacheKey, { fetchedAt: Date.now(), missing: true });
+        return null;
+      }
+      return cached;
+    } finally {
+      inFlightMemberFetches.delete(cacheKey);
+    }
+  })();
+
+  inFlightMemberFetches.set(cacheKey, fetchPromise);
+  return fetchPromise;
 }
 
 async function takeTopNonExcluded(
@@ -98,13 +120,14 @@ async function takeTopNonExcluded(
   }
 
   const kept = [];
-  const concurrency = 5;
+  const concurrency = 2;
+  const effectiveForceRefresh = forceRefresh && !globalRestPauseCheck();
 
   for (let i = 0; i < sortedEntries.length && kept.length < limit; i += concurrency) {
     const chunk = sortedEntries.slice(i, i + concurrency);
     const resolved = await Promise.all(
       chunk.map(async entry => {
-        const member = await resolveGuildMember(guild, entry.userId, { force: forceRefresh });
+        const member = await resolveGuildMember(guild, entry.userId, { force: effectiveForceRefresh });
         return { entry, excluded: hasExcludedRole(member, excludedRoleIds) };
       })
     );
@@ -232,6 +255,7 @@ module.exports = {
   resolveGuildMember,
   invalidateMemberCache,
   clearMemberRoleCache,
+  setMemberRestPauseGuard,
   takeTopNonExcluded,
   filterExcludedRoleEntries,
   hasHigherRoleThanBot,

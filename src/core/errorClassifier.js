@@ -58,7 +58,11 @@ function classifyError(error) {
     };
   }
 
-  if (status === 429) {
+  if (
+    status === 429 ||
+    code === 1015 ||
+    /error code:\s*1015|cloudflare.*rate limit|you are being rate limited/i.test(msg)
+  ) {
     return {
       type: ERROR_TYPES.RATE_LIMITED,
       retryable: true,

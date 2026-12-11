@@ -26,6 +26,12 @@ const {
   clearGuildStateCache
 } = require('../../src/competition/guildStateService');
 const { resetSettlementCapabilitiesCache } = require('../../src/database/repositories/settlementRepository');
+const {
+  openGatewayIncident,
+  getActiveRateLimitCooldown,
+  resolveOpenRateLimitIncidents
+} = require('../../src/database/repositories/incidentRepository');
+const { acquireGatewayLeaderLock } = require('../../src/database/leaderLock');
 const { finalizeAndResetMonth } = require('../../src/competition/monthlySettlement');
 
 function resolveStagingDatabaseUrl() {
@@ -86,6 +92,43 @@ test('PostgreSQL Staging Rehearsal (isolated cav_catty_staging schema; public un
     assert.equal(await hasTable('processed_chat_events'), true);
     assert.equal(await hasTable('active_voice_sessions'), true);
     assert.equal(await hasTable('settlement_jobs'), true);
+
+    // Distributed Gateway leader lock blocks 2nd overlapping worker and hands off on release()
+    const lock1 = await acquireGatewayLeaderLock({
+      schema: STAGING_SCHEMA,
+      retryIntervalMs: 50,
+      maxWaitMs: 200
+    });
+    assert.equal(lock1.acquired, true);
+
+    const lock2 = await acquireGatewayLeaderLock({
+      schema: STAGING_SCHEMA,
+      retryIntervalMs: 50,
+      maxWaitMs: 120
+    });
+    assert.equal(lock2.acquired, false);
+    await lock1.release();
+
+    const lock2After = await acquireGatewayLeaderLock({
+      schema: STAGING_SCHEMA,
+      retryIntervalMs: 50,
+      maxWaitMs: 200
+    });
+    assert.equal(lock2After.acquired, true);
+    await lock2After.release();
+
+    // Persistent 429 cooldown survives across restarts via gateway_incidents
+    await openGatewayIncident({
+      incidentType: 'REST_429_GATEWAY_BOT',
+      rateLimitDetails: {
+        retryAfterUntil: new Date(Date.now() + 60_000).toISOString()
+      },
+      details: 'Staging persisted 429 test'
+    });
+    const cooldownMs = await getActiveRateLimitCooldown();
+    assert.ok(cooldownMs > 30_000);
+    await resolveOpenRateLimitIncidents();
+    assert.equal(await getActiveRateLimitCooldown(), 0);
 
     const guildId = '1252662244144058450';
     const state = await getOrInitGuildState(guildId);

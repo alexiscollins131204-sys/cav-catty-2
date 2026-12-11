@@ -10,6 +10,7 @@ const { GATEWAY_STATES } = require('../../src/config/constants');
 const {
   checkCommandAccess,
   hasExcludedRole,
+  resolveGuildMember,
   clearMemberRoleCache
 } = require('../../src/core/rolePermissions');
 const { createInteractionDispatcher } = require('../../src/core/commandHandler');
@@ -81,6 +82,7 @@ test('loadConfig validates required credentials, bounds, and IANA timezone', () 
 test('classifyError distinguishes 429, 401, 4014 disallowed intents, 403, transient network, and fatal config', () => {
   assert.equal(classifyError({ status: 429, message: 'Rate limited' }).type, ERROR_TYPES.RATE_LIMITED);
   assert.equal(classifyError({ status: 429 }).retryable, true);
+  assert.equal(classifyError({ message: 'Cloudflare error code: 1015' }).type, ERROR_TYPES.RATE_LIMITED);
 
   const intentErr = classifyError({ code: 4014, message: 'Used disallowed intents' });
   assert.equal(intentErr.type, ERROR_TYPES.INTENT_DISALLOWED);
@@ -192,6 +194,36 @@ test('gatewayMonitor enforces single-flight login, respects 429 Retry-After, sto
   assert.equal(badClient.loginCalls, 1);
   assert.equal(badMonitor.getSnapshot().state, GATEWAY_STATES.AUTHENTICATION_FAILED);
   assert.equal(badMonitor.getSnapshot().authFailed, true);
+
+  // Pre-flight rejects placeholder or whitespace tokens with 0 logins (prevents 401 ban)
+  const placeholderClient = makeFakeClient();
+  const placeholderMonitor = createGatewayMonitor({
+    client: placeholderClient,
+    getToken: () => 'your_discord_bot_token_here',
+    logger: makeSilentLogger()
+  });
+  const tokenRes = await placeholderMonitor.loginBot();
+  assert.equal(tokenRes.reason, 'invalid_token_format');
+  assert.equal(placeholderClient.loginCalls, 0);
+
+  // Honors persisted DB 429 Retry-After cooldown BEFORE calling client.login()
+  const persistedClient = makeFakeClient();
+  persistedClient.loginBehavior = async () => {
+    persistedClient.setReady(true);
+    persistedClient.emit('clientReady');
+  };
+  const persistedWaits = [];
+  const persistedMonitor = createGatewayMonitor({
+    client: persistedClient,
+    getToken: () => 'valid-mock-token',
+    logger: makeSilentLogger(),
+    getPersistedRateLimitMs: async () => 45_000,
+    sleepFn: async ms => { persistedWaits.push(ms); }
+  });
+  const pRes = await persistedMonitor.loginBot();
+  assert.equal(pRes.started, true);
+  assert.deepEqual(persistedWaits, [45_000]);
+  assert.equal(persistedClient.loginCalls, 1);
 });
 
 test('rolePermissions allows Moderator role only on /textleaderboard & /voiceleaderboard and flags No Racing', async () => {
@@ -234,6 +266,29 @@ test('rolePermissions allows Moderator role only on /textleaderboard & /voicelea
 
   assert.equal(hasExcludedRole({ roles: { cache: new Set(['1578425612467707956']) } }), true);
   assert.equal(hasExcludedRole({ roles: { cache: new Set(['1252662774174318696']) } }), false);
+
+  // Coalesces concurrent member fetches into a single REST call
+  let restFetchCount = 0;
+  const coalescedGuild = {
+    id: 'guild-coalesce',
+    members: {
+      cache: new Map(),
+      fetch: async ({ user }) => {
+        restFetchCount += 1;
+        await new Promise(r => setTimeout(r, 15));
+        const m = { id: user, roles: { cache: new Set() } };
+        coalescedGuild.members.cache.set(user, m);
+        return m;
+      }
+    }
+  };
+  const [m1, m2] = await Promise.all([
+    resolveGuildMember(coalescedGuild, 'u-99', { force: true }),
+    resolveGuildMember(coalescedGuild, 'u-99', { force: true })
+  ]);
+  assert.equal(restFetchCount, 1);
+  assert.equal(m1.id, 'u-99');
+  assert.equal(m2.id, 'u-99');
 });
 
 test('createInteractionDispatcher handles accessChecker failure inside try/catch, /rules cooldown, and avoids double reply', async () => {

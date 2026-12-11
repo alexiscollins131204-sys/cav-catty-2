@@ -23,7 +23,7 @@ function getVoiceSyncIntervalMs() {
 }
 
 const voiceSessions = new Map();
-const VOICE_ROLE_REFRESH_MS = 180 * 1000;
+const VOICE_ROLE_REFRESH_MS = 300 * 1000;
 
 let syncTimer = null;
 let trackedClient = null;
