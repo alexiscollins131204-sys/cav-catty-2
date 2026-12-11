@@ -1,0 +1,31 @@
+{
+  "name": "cav-catty",
+  "version": "2.0.0",
+  "description": "CAV Catty 2.0 — Fault-tolerant Discord monthly interaction competition bot (PostgreSQL)",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "deploy": "node src/deploy-commands.js",
+    "migrate": "node scripts/runMigrations.js",
+    "backup": "node scripts/backupDb.js",
+    "restore": "node scripts/restoreDb.js",
+    "verify:db": "node scripts/verifyDbCompare.js",
+    "test:db": "node scripts/testDb.js",
+    "test": "node --test tests/unit/*.test.js tests/integration/*.test.js",
+    "test:staging": "node --test tests/staging/*.test.js",
+    "import:legacy": "node scripts/importLegacyTop10.js"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "discord.js": "^14.16.1",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "node-cron": "^3.0.3",
+    "pg": "^8.13.1"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}
