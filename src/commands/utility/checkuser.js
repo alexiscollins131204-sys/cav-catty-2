@@ -38,8 +38,8 @@ function computeCheckUserStats({
     const topChatEntry = standings.topChat.find(entry => entry.userId === targetUserId);
     const topVoiceEntry = standings.topVoice.find(entry => entry.userId === targetUserId);
 
-    const finalChatPoints = topChatEntry ? topChatEntry.finalPoints : 0;
-    const finalVoicePoints = topVoiceEntry ? topVoiceEntry.finalPoints : 0;
+    const finalChatPoints = topChatEntry ? Number(topChatEntry.chatFinalPoints || 0) : 0;
+    const finalVoicePoints = topVoiceEntry ? Number(topVoiceEntry.voiceFinalPoints || 0) : 0;
     const voiceDuration = voiceEntry ? voiceEntry.voiceDuration : 0;
     const voiceCamDuration = Math.min(voiceDuration, voiceEntry ? voiceEntry.voiceCamDuration : 0);
 

@@ -9,12 +9,14 @@ const { loadCommands, createInteractionDispatcher } = require('./core/commandHan
 const { registerEvents } = require('./core/eventHandler');
 const { createShutdownManager } = require('./core/shutdownManager');
 const { defaultEventQueue } = require('./trackers/eventQueue');
+const { getChatTrackerStatus } = require('./trackers/chatTracker');
 const {
   flushActiveVoiceSessions,
   pauseVoiceSessionsOnDisconnect,
   stopVoiceSyncLoop,
   setRestRefreshGuard,
-  stopAcceptingVoiceEvents
+  stopAcceptingVoiceEvents,
+  getVoiceTrackerStatus
 } = require('./trackers/voiceTracker');
 const { reconcileVoiceSessions } = require('./trackers/sessionRecovery');
 const { createCronManager } = require('./jobs/cronManager');
@@ -30,6 +32,8 @@ async function bootstrap() {
     getToken: () => config.DISCORD_TOKEN,
     onDisconnect: () => pauseVoiceSessionsOnDisconnect(),
     onResume: () => reconcileVoiceSessions(client, { reason: 'resume' }),
+    getLastChatAt: () => getChatTrackerStatus().lastChatProcessedAt,
+    getLastVoiceCheckpointAt: () => getVoiceTrackerStatus().lastSyncAt,
     enableVerboseDebug: config.DISCORD_VERBOSE_DEBUG,
     loginTimeoutMs: config.LOGIN_TIMEOUT_MS
   });

@@ -7,8 +7,8 @@ Generated: 2026-12-11 (UTC+7)
 | Suite | Command | Result | Passed | Failed | Skipped | Duration |
 |---|---|---|---|---|---|---|
 | JS Syntax Check (`src/**`, `scripts/**`) | `node --check` | PASS | All files | 0 | 0 | < 2s |
-| Unit & Fault-Recovery Integration | `npm test` | PASS | 16 | 0 | 0 | 537.84ms |
-| PostgreSQL Staging Rehearsal (`cav_catty_staging`) | `npm run test:staging` | PASS | 1 | 0 | 0 | 13,028.00ms |
+| Unit & Fault-Recovery Integration | `npm test` | PASS | 18 | 0 | 0 | 959.85ms |
+| PostgreSQL Staging Rehearsal (`cav_catty_staging`) | `npm run test:staging` | PASS | 1 | 0 | 0 | 14,632.16ms |
 | Read-Only Production Baseline Check (`public`) | `npm run verify:db` | PASS | Identical baseline | 0 | 0 | < 2s |
 
 ## 2. Observed Unit & Fault Recovery Cases (`npm test`)
@@ -28,7 +28,9 @@ Generated: 2026-12-11 (UTC+7)
 13. `EventDeduplicator and EventProcessingQueue serialize per-lane tasks and drop duplicates` — PASS
 14. `getNowParts resolves Asia/Ho_Chi_Minh date, monthKey, and leap-year lastDayOfMonth accurately` — PASS
 15. `PNG renderers produce valid PNG buffers and preserve Total / No-cam / On-cam format` — PASS
-16. `Fault Recovery Integration Suite: disconnects, restarts, DB outage, settlement crash recovery, duplicates, and concurrency` — PASS
+16. `computeCheckUserStats reflects accurate chatFinalPoints/voiceFinalPoints and pauses No Racing` — PASS
+17. `shouldTriggerMonthlyFinalize fires only at >= 23:59 on last day or after missed month rollover` — PASS
+18. `Fault Recovery Integration Suite: disconnects, restarts, DB outage, settlement crash recovery, duplicates, and concurrency` — PASS
 
 ## 3. PostgreSQL Staging Rehearsal (`npm run test:staging`)
 
@@ -38,12 +40,12 @@ Executed against live PostgreSQL instance inside strictly isolated schema `cav_c
 - Transactional chat write (`incrementChatMessage`) + duplicate `message_id` blocked via `processed_chat_events`.
 - Transactional batch voice write (`incrementVoiceBatch`) kept `daily_stats` and `competition_stats` strictly equal (`180s` voice, `60s` cam).
 - Active voice checkpoint (`active_voice_sessions`) & recovery exception audit (`voice_recovery_exceptions`) verified.
-- End-of-month settlement (`finalizeAndResetMonth`) archived `monthly_results`, rolled `guild_state.active_cycle_id` cleanly, and completed `settlement_jobs`.
+- End-of-month settlement (`finalizeAndResetMonth`) rendered the monthly final PNG card cleanly, archived `monthly_results`, rolled `guild_state.active_cycle_id` cleanly, and completed `settlement_jobs`.
 - Logical backup (`scripts/backupDb.js`) and restore (`scripts/restoreDb.js`) verified against `cav_catty_staging`, followed by clean schema teardown (`DROP SCHEMA IF EXISTS "cav_catty_staging" CASCADE`).
 
 ## 4. Production Read-Only Integrity Check (`schema = public`)
 
-Observed via `scripts/verifyDbCompare.js` after all staging tests:
+Observed via `scripts/verifyDbCompare.js` against `public`:
 - `daily_stats`: 169 rows, 66 distinct users, 3,805 messages, 3,212,923s voice, 876,870s cam
 - `competition_stats`: 66 rows, 66 distinct users, 3,805 messages, 3,213,173s voice, 876,920s cam
 - `guild_state`: `guild_id = 1252662244144058450`, `active_month = 2026-12`, `active_cycle_id = 2026-12`, `last_announced_month = null`, `announce_channel_id = 1306953476558815302`

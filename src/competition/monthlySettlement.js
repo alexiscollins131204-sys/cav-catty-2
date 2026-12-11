@@ -1,3 +1,4 @@
+const { AttachmentBuilder } = require('discord.js');
 const { getConfig } = require('../config/env');
 const { withTransaction } = require('../database/transaction');
 const {
@@ -17,6 +18,7 @@ const {
 const { getFinalCompetitionStandings } = require('./leaderboard');
 const { buildMonthlyAnnouncement } = require('./prizeManager');
 const { getOrInitGuildState, refreshGuildStateCache } = require('./guildStateService');
+const { renderCompetitionFinalCard } = require('../rendering/competitionCard');
 const {
   flushActiveVoiceSessions,
   resetActiveVoiceTimers
@@ -136,10 +138,28 @@ async function finalizeAndResetMonth(client, guildId, options = {}) {
 
     const alreadySent = Boolean(job?.announcement_sent || existingResult);
     if (!alreadySent) {
-      await channel.send({
+      const files = [];
+      if (standings.topFinal.length > 0) {
+        try {
+          const finalCardBuffer = await renderCompetitionFinalCard({
+            monthNumber,
+            topFinal: standings.topFinal
+          });
+          files.push(new AttachmentBuilder(finalCardBuffer, { name: `ket-qua-thang-${monthNumber}.png` }));
+        } catch (renderErr) {
+          console.warn('[SETTLEMENT] Non-fatal card render failure (continuing text announcement):', renderErr.message);
+        }
+      }
+
+      const payload = {
         content: announcementText,
         allowedMentions: { parse: ['everyone', 'users'] }
-      });
+      };
+      if (files.length > 0) {
+        payload.files = files;
+      }
+
+      await channel.send(payload);
       await updateSettlementJob(guildId, state.activeCycleId, {
         status: 'announcement_sent',
         announcementSent: true,

@@ -118,6 +118,8 @@ function createGatewayMonitor({
   logger = console,
   onDisconnect = null,
   onResume = null,
+  getLastChatAt = () => null,
+  getLastVoiceCheckpointAt = () => null,
   enableVerboseDebug = false,
   loginTimeoutMs = DEFAULT_LOGIN_TIMEOUT_MS,
   sleepFn = ms => new Promise(resolve => setTimeout(resolve, ms)),
@@ -151,6 +153,8 @@ function createGatewayMonitor({
       const created = await openGatewayIncident({
         incidentType,
         lastReadyAt,
+        lastChatAt: getLastChatAt() || null,
+        lastVoiceCheckpointAt: getLastVoiceCheckpointAt() || null,
         rateLimitDetails: extra.rateLimitDetails || null,
         details
       });
@@ -252,6 +256,13 @@ function createGatewayMonitor({
       logger.warn(`[GATEWAY] RECONNECTING (shard=${shardId})`);
     });
 
+    client.on('invalidated', () => {
+      state = GATEWAY_STATES.GATEWAY_DISCONNECTED;
+      tracker.lastDiscordError = 'Gateway session invalidated by Discord; re-identification required.';
+      logger.error('[GATEWAY] SESSION_INVALIDATED: Re-identification required.');
+      openIncidentSafe('GATEWAY_SESSION_INVALIDATED', tracker.lastDiscordError);
+    });
+
     client.on('shardResume', (shardId, replayedEvents) => {
       state = GATEWAY_STATES.GATEWAY_READY;
       tracker.lastDiscordError = null;
@@ -314,6 +325,8 @@ function createGatewayMonitor({
       const retryHeader = res.headers?.get?.('retry-after');
       const retryAfterSeconds = retryHeader ? Number(retryHeader) || 0 : 0;
       const scope = res.headers?.get?.('x-ratelimit-scope') || 'user';
+      const isGlobal = res.headers?.get?.('x-ratelimit-global') === 'true';
+      const bucket = res.headers?.get?.('x-ratelimit-bucket') || null;
       const cfRay = res.headers?.get?.('cf-ray') || null;
 
       const recorded = tracker.recordHttpResponse({
@@ -329,12 +342,28 @@ function createGatewayMonitor({
         authFailed = true;
         state = GATEWAY_STATES.AUTHENTICATION_FAILED;
         logger.error('[GATEWAY] AUTHENTICATION_ERROR: REST 401 Unauthorized');
+        openIncidentSafe('REST_401', tracker.lastDiscordError, {
+          rateLimitDetails: { method: req.method, path: req.path, cfRay }
+        });
+      } else if (res.status === 403) {
+        logger.error(`[GATEWAY] FORBIDDEN (403) on ${req.method} ${req.path}`);
+        openIncidentSafe('REST_403', tracker.lastDiscordError, {
+          rateLimitDetails: { method: req.method, path: req.path, cfRay }
+        });
       } else if (res.status === 429) {
         if (state !== GATEWAY_STATES.GATEWAY_READY && state !== GATEWAY_STATES.AUTHENTICATION_FAILED) {
           state = GATEWAY_STATES.GATEWAY_DEGRADED;
         }
         openIncidentSafe('REST_429', tracker.lastDiscordError, {
-          rateLimitDetails: { method: req.method, path: req.path, retryAfterSeconds, scope, cfRay }
+          rateLimitDetails: {
+            method: req.method,
+            path: req.path,
+            retryAfterSeconds,
+            scope,
+            global: isGlobal,
+            bucket,
+            cfRay
+          }
         });
       }
 

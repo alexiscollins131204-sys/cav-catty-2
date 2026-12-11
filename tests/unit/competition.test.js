@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 
 const { calculateCompetitionStandings } = require('../../src/competition/scoring');
 const { getNowParts } = require('../../src/competition/dateHelper');
+const { computeCheckUserStats } = require('../../src/commands/utility/checkuser');
+const { shouldTriggerMonthlyFinalize } = require('../../src/competition/monthlySettlement');
 const { isMessageChannelIgnored } = require('../../src/trackers/chatTracker');
 const {
   isVoiceStateEligible,
@@ -193,4 +195,53 @@ test('PNG renderers produce valid PNG buffers and preserve Total / No-cam / On-c
   });
   assert.equal(Buffer.isBuffer(finalBuf), true);
   assert.deepEqual(finalBuf.subarray(0, 4), PNG_MAGIC);
+});
+
+test('computeCheckUserStats reflects accurate chatFinalPoints/voiceFinalPoints and pauses No Racing', () => {
+  const standings = calculateCompetitionStandings([
+    { userId: 'u1', username: 'Leader', messageCount: 200, voiceDuration: 3600, voiceCamDuration: 1800 }
+  ]);
+
+  const activeStats = computeCheckUserStats({
+    targetUserId: 'u1',
+    timeframe: 'month',
+    isExcluded: false,
+    standings
+  });
+  assert.equal(activeStats.chatPoints, 200);
+  assert.equal(activeStats.finalChatPoints, 5);
+  assert.equal(activeStats.finalVoicePoints, 5);
+  assert.equal(activeStats.totalFinalPoints, 10);
+  assert.equal(activeStats.voiceNormalDuration, 1800);
+  assert.equal(activeStats.voiceCamDuration, 1800);
+
+  const pausedStats = computeCheckUserStats({
+    targetUserId: 'u1',
+    timeframe: 'month',
+    isExcluded: true,
+    standings
+  });
+  assert.equal(pausedStats.chatPoints, 0);
+  assert.equal(pausedStats.voiceDuration, 0);
+  assert.equal(pausedStats.totalFinalPoints, 0);
+});
+
+test('shouldTriggerMonthlyFinalize fires only at >= 23:59 on last day or after missed month rollover', () => {
+  const state = { activeMonth: '2026-12', lastAnnouncedMonth: null };
+  assert.equal(
+    shouldTriggerMonthlyFinalize(state, { monthKey: '2026-12', day: 31, lastDayOfMonth: 31, hour: 23, minute: 58 }, 23, 59),
+    false
+  );
+  assert.equal(
+    shouldTriggerMonthlyFinalize(state, { monthKey: '2026-12', day: 31, lastDayOfMonth: 31, hour: 23, minute: 59 }, 23, 59),
+    true
+  );
+  assert.equal(
+    shouldTriggerMonthlyFinalize(state, { monthKey: '2027-01', day: 1, lastDayOfMonth: 31, hour: 0, minute: 5 }, 23, 59),
+    true
+  );
+  assert.equal(
+    shouldTriggerMonthlyFinalize({ activeMonth: '2026-12', lastAnnouncedMonth: '2026-12' }, { monthKey: '2026-12', day: 31, lastDayOfMonth: 31, hour: 23, minute: 59 }, 23, 59),
+    false
+  );
 });

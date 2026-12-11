@@ -170,6 +170,10 @@ test('gatewayMonitor enforces single-flight login, respects 429 Retry-After, sto
   assert.equal(resumeCalled, 1);
   assert.equal(monitor.getSnapshot().state, GATEWAY_STATES.GATEWAY_READY);
 
+  client.setReady(false);
+  client.emit('invalidated');
+  assert.equal(monitor.getSnapshot().state, GATEWAY_STATES.GATEWAY_DISCONNECTED);
+
   // Separate client: disallowed intents (4014) stops cleanly with zero retries
   const badClient = makeFakeClient();
   badClient.loginBehavior = async () => {
