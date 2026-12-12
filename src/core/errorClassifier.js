@@ -61,11 +61,19 @@ function classifyError(error) {
   if (
     status === 429 ||
     code === 1015 ||
+    (typeof error.retryAfter === 'number' && error.route) ||
     /error code:\s*1015|cloudflare.*rate limit|you are being rate limited/i.test(msg)
   ) {
+    const route = String(error.route || '');
+    const retryAfterMs = Number(error.retryAfter || 0);
+    const gatewayBotLimited = route.includes('gateway/bot');
+    const longWait = retryAfterMs >= 60_000;
     return {
       type: ERROR_TYPES.RATE_LIMITED,
-      retryable: true,
+      // A long or gateway-bot 429 must not be retried. Another GET /gateway/bot
+      // before Retry-After elapses extends the block. Short limits on other
+      // routes can still back off once.
+      retryable: !(gatewayBotLimited || longWait),
       isFatalAuth: false
     };
   }

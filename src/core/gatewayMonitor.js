@@ -460,12 +460,15 @@ function createGatewayMonitor({
 
       if (initialCooldownMs > 0) {
         tracker.rateLimitUntil = Math.max(tracker.rateLimitUntil, Date.now() + initialCooldownMs);
-        state = GATEWAY_STATES.GATEWAY_DEGRADED;
         logger.warn(
-          `[GATEWAY] Active 429 Retry-After cooldown detected (${Math.ceil(initialCooldownMs / 1000)}s remaining). Waiting before calling GET /gateway/bot...`
+          `[GATEWAY] Discord still reports a GET /gateway/bot cooldown (${Math.ceil(initialCooldownMs / 1000)}s). This process will not call that route and will not sleep for the cooldown.`
         );
-        await sleepFn(initialCooldownMs);
       }
+
+      logger.log('[GATEWAY] Opening one WebSocket session without GET /gateway/bot.');
+      // #region agent log
+      fetch('http://127.0.0.1:7718/ingest/e31f5e72-fa47-472f-b343-630f1fe8eaec',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'855533'},body:JSON.stringify({sessionId:'855533',runId:'pre-fix',hypothesisId:'E',location:'gatewayMonitor.js:loginBot',message:'login starting without cooldown sleep',data:{initialCooldownMs,guardInstalled:Boolean(client.rest?.__gatewayBotGuardInstalled)},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
 
       for (let attempt = 0; attempt <= maxTransientRetries; attempt++) {
         state = GATEWAY_STATES.GATEWAY_CONNECTING;
@@ -483,6 +486,40 @@ function createGatewayMonitor({
             state = GATEWAY_STATES.AUTHENTICATION_FAILED;
             logger.error(`[GATEWAY] AUTHENTICATION_ERROR (${classification.type}): ${classification.action || error.message}`);
             throw error;
+          }
+
+          if (classification.type === ERROR_TYPES.RATE_LIMITED) {
+            const retryAfterMs = Number(error.retryAfter || tracker.getRetryAfterRemainingSeconds() * 1000 || 0);
+            if (retryAfterMs > 0) {
+              tracker.recordRateLimitEvent({
+                route: error.route || '/gateway/bot',
+                method: error.method || 'GET',
+                retryAfterMs,
+                global: Boolean(error.global),
+                scope: error.scope || 'user'
+              });
+            }
+            if (!classification.retryable) {
+              state = GATEWAY_STATES.RATE_LIMITED;
+              const until = new Date(Date.now() + Math.max(retryAfterMs, 0)).toISOString();
+              logger.error(
+                `[GATEWAY] RATE_LIMITED (${error.route || 'login'}). Stopped. No further login attempts this process. Earliest REST retry after ${until}.`
+              );
+              await openIncidentSafe('REST_429_GATEWAY_BOT', tracker.lastDiscordError, {
+                rateLimitDetails: {
+                  route: error.route || '/gateway/bot',
+                  method: error.method || 'GET',
+                  retryAfterMs,
+                  retryAfterUntil: until,
+                  global: Boolean(error.global),
+                  scope: error.scope || 'user'
+                }
+              });
+              // #region agent log
+              fetch('http://127.0.0.1:7718/ingest/e31f5e72-fa47-472f-b343-630f1fe8eaec',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'855533'},body:JSON.stringify({sessionId:'855533',runId:'pre-fix',hypothesisId:'E',location:'gatewayMonitor.js:rateLimited',message:'stopped login after gateway 429',data:{route:error.route||'',retryAfterMs,retryable:classification.retryable},timestamp:Date.now()})}).catch(()=>{});
+              // #endregion
+              return { started: false, reason: 'rate_limited' };
+            }
           }
 
           if (!classification.retryable || attempt >= maxTransientRetries) {

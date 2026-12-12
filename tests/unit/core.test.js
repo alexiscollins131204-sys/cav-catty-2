@@ -6,6 +6,8 @@ const http = require('node:http');
 const { loadConfig } = require('../../src/config/env');
 const { ERROR_TYPES, classifyError } = require('../../src/core/errorClassifier');
 const { InvalidRequestTracker, createGatewayMonitor } = require('../../src/core/gatewayMonitor');
+const { installGatewayBotRouteGuard, CANONICAL_GATEWAY_URL } = require('../../src/core/gatewayRouteGuard');
+const { createDiscordClient } = require('../../src/core/client');
 const { GATEWAY_STATES } = require('../../src/config/constants');
 const {
   checkCommandAccess,
@@ -82,6 +84,11 @@ test('loadConfig validates required credentials, bounds, and IANA timezone', () 
 test('classifyError distinguishes 429, 401, 4014 disallowed intents, 403, transient network, and fatal config', () => {
   assert.equal(classifyError({ status: 429, message: 'Rate limited' }).type, ERROR_TYPES.RATE_LIMITED);
   assert.equal(classifyError({ status: 429 }).retryable, true);
+  assert.equal(
+    classifyError({ status: 429, route: '/gateway/bot', retryAfter: 60_325_150 }).retryable,
+    false
+  );
+  assert.equal(classifyError({ status: 429, route: '/channels/1', retryAfter: 1200 }).retryable, true);
   assert.equal(classifyError({ message: 'Cloudflare error code: 1015' }).type, ERROR_TYPES.RATE_LIMITED);
 
   const intentErr = classifyError({ code: 4014, message: 'Used disallowed intents' });
@@ -118,27 +125,36 @@ test('InvalidRequestTracker tracks 10m invalid requests while excluding shared-s
   assert.equal(tracker.getRetryAfterRemainingSeconds(t0 + 2000), 60);
 });
 
-test('gatewayMonitor enforces single-flight login, respects 429 Retry-After, stops on 401/4014, and emits READY/Resume hooks', async () => {
+test('gatewayMonitor enforces single-flight login, does not retry gateway/bot 429, stops on 401/4014, and emits READY/Resume hooks', async () => {
+  const limitedClient = makeFakeClient();
+  const sleeps = [];
+  limitedClient.loginBehavior = async () => {
+    const err = new Error('HTTP 429');
+    err.status = 429;
+    err.route = '/gateway/bot';
+    err.method = 'GET';
+    err.retryAfter = 60_325_150;
+    err.scope = 'user';
+    err.global = false;
+    throw err;
+  };
+  const limitedMonitor = createGatewayMonitor({
+    client: limitedClient,
+    getToken: () => 'fake-token',
+    logger: makeSilentLogger(),
+    maxTransientRetries: 3,
+    sleepFn: async ms => { sleeps.push(ms); }
+  });
+  const limited = await limitedMonitor.loginBot();
+  assert.equal(limited.reason, 'rate_limited');
+  assert.equal(limitedClient.loginCalls, 1);
+  assert.equal(sleeps.length, 0);
+  assert.equal(limitedMonitor.getSnapshot().state, GATEWAY_STATES.RATE_LIMITED);
+
   const client = makeFakeClient();
   let disconnectCalled = 0;
   let resumeCalled = 0;
-
-  const sleeps = [];
-  let attempt = 0;
   client.loginBehavior = async () => {
-    attempt += 1;
-    if (attempt === 1) {
-      client.rest.emit('rateLimited', {
-        route: '/gateway/bot',
-        method: 'GET',
-        retryAfter: 1200,
-        global: false,
-        scope: 'user'
-      });
-      const err = new Error('HTTP 429');
-      err.status = 429;
-      throw err;
-    }
     client.setReady(true);
     client.emit('clientReady');
   };
@@ -151,15 +167,13 @@ test('gatewayMonitor enforces single-flight login, respects 429 Retry-After, sto
     onResume: () => { resumeCalled += 1; },
     loginTimeoutMs: 50,
     maxTransientRetries: 2,
-    sleepFn: async ms => { sleeps.push(ms); }
+    sleepFn: async () => {}
   });
 
   const [resA, resB] = await Promise.all([monitor.loginBot(), monitor.loginBot()]);
   assert.equal(resA.started, true);
   assert.equal(resB.reason, 'already_started');
-  assert.equal(client.loginCalls, 2);
-  assert.equal(sleeps.length, 1);
-  assert.ok(sleeps[0] >= 1200);
+  assert.equal(client.loginCalls, 1);
   assert.equal(monitor.getSnapshot().state, GATEWAY_STATES.GATEWAY_READY);
 
   client.setReady(false);
@@ -217,13 +231,42 @@ test('gatewayMonitor enforces single-flight login, respects 429 Retry-After, sto
     client: persistedClient,
     getToken: () => 'valid-mock-token',
     logger: makeSilentLogger(),
-    getPersistedRateLimitMs: async () => 45_000,
+    getPersistedRateLimitMs: async () => 60_325_150,
     sleepFn: async ms => { persistedWaits.push(ms); }
   });
   const pRes = await persistedMonitor.loginBot();
   assert.equal(pRes.started, true);
-  assert.deepEqual(persistedWaits, [45_000]);
+  assert.deepEqual(persistedWaits, []);
   assert.equal(persistedClient.loginCalls, 1);
+  assert.equal(persistedMonitor.getSnapshot().state, GATEWAY_STATES.GATEWAY_READY);
+});
+
+test('gateway bot route guard answers GET /gateway/bot locally and still forwards other routes', async () => {
+  const calls = [];
+  const client = {
+    rest: {
+      async get(route) {
+        calls.push(route);
+        return { ok: true, route };
+      }
+    }
+  };
+
+  const stats = installGatewayBotRouteGuard(client, { logger: makeSilentLogger() });
+  const gateway = await client.rest.get('/gateway/bot');
+  const other = await client.rest.get('/users/@me');
+
+  assert.equal(stats.skippedRequests, 1);
+  assert.equal(gateway.url, CANONICAL_GATEWAY_URL);
+  assert.equal(gateway.shards, 1);
+  assert.equal(gateway.session_start_limit.remaining, 1);
+  assert.deepEqual(calls, ['/users/@me']);
+  assert.equal(other.route, '/users/@me');
+
+  const realClient = createDiscordClient();
+  const guarded = await realClient.rest.get('/gateway/bot');
+  assert.equal(guarded.url, CANONICAL_GATEWAY_URL);
+  realClient.destroy();
 });
 
 test('rolePermissions blocks former role 1252662774174318696 by default and supports optional explicit leaderboard allowlist', async () => {

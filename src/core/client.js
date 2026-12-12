@@ -1,4 +1,5 @@
 const { Client, GatewayIntentBits, Collection } = require('discord.js');
+const { installGatewayBotRouteGuard } = require('./gatewayRouteGuard');
 
 /**
  * Create the single discord.js Client configured with the required intents
@@ -17,13 +18,22 @@ function createDiscordClient() {
       globalRequestsPerSecond: 40,
       invalidRequestWarningInterval: 50,
       retries: 2,
-      rejectOnRateLimit: data =>
-        Boolean(data?.route?.startsWith('/interactions/')) &&
-        Number(data.retryAfter || data.timeToReset || 0) > 3000
+      // Throw immediately on these routes. Otherwise @discordjs/rest sleeps for
+      // the full Retry-After (hours on /gateway/bot) and then requests again
+      // with no retry cap, which keeps the 429 alive across deploys.
+      rejectOnRateLimit: data => {
+        const route = String(data?.route || '');
+        if (route.includes('gateway/bot')) return true;
+        return (
+          route.startsWith('/interactions/') &&
+          Number(data?.retryAfter || data?.timeToReset || 0) > 3000
+        );
+      }
     }
   });
 
   client.commands = new Collection();
+  installGatewayBotRouteGuard(client);
   return client;
 }
 
